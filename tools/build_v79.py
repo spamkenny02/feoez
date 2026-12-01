@@ -9,39 +9,44 @@ from make_ips_from_jp import apply_ips_any, build_ips
 from spc7110 import decode_mode2, encode_mode2
 
 ROOT = Path(__file__).resolve().parents[1]
-FONT = {
-    'A':'010 101 101 111 101 101 101', 'T':'111 010 010 010 010 010 010',
-    'Q':'010 101 101 101 101 011 001', 'U':'101 101 101 101 101 101 111',
-    'E':'111 100 100 110 100 100 111', 'O':'010 101 101 101 101 101 010',
-    'B':'110 101 101 110 101 101 110', 'J':'011 001 001 001 001 101 111',
-    'S':'011 100 100 010 001 001 110', 'P':'110 101 101 110 100 100 100',
-    'R':'110 101 101 110 110 101 101', 'C':'011 100 100 100 100 100 011',
-    'H':'101 101 101 111 101 101 101', 'M':'101 111 111 101 101 101 101',
-    'I':'1 1 1 1 1 1 1', 'N':'101 111 111 111 101 101 101',
+# Companion glyphs for letters absent from the V69 Arts alphabet.
+EXTRA = {
+    'u': ('101','101','101','101','101','111','011'),
+    'm': ('11011','11111','10101','10101','10101','10101','10101'),
+    'i': ('1','0','1','1','1','1','1'),
+    'n': ('110','111','101','101','101','101','101'),
 }
-SCROLL_FONT = {
-    't':'10 10 11 10 10 10 01', 'q':'00 01 10 10 11 01 01',
-    'u':'00 00 10 10 10 11 01', 'b':'100 100 110 101 101 101 110',
-    'j':'01 00 01 01 01 01 10', 'a':'00 00 01 10 11 11 01', 'r':'00 00 11 10 10 10 10',
-    'c':'00 00 01 10 10 10 01', 'h':'10 10 10 11 11 11 11',
-    'e':'00 00 01 11 10 10 01', 'm':'000 000 110 111 111 101 101',
-    'i':'1 0 1 1 1 1 1', 'n':'00 00 10 11 11 11 11',
-    's':'00 00 01 10 01 01 10',
-}
-REPLACEMENTS = {'Attack':'Attaque', 'Items':'Objets', 'Scrolls':'Parchemins'}
+REPLACEMENTS = {'Attack': 'Attaque', 'Items': 'Objets', 'Scrolls': 'Parchemins'}
 
 
-def draw_body(word):
-    font = FONT | SCROLL_FONT
-    glyphs = [font[ch].split() for ch in word]
-    width = sum(len(g[0]) for g in glyphs) + len(glyphs) - 1
-    assert width <= 30, (word, width)
+def draw_body(word, arts_font):
+    glyphs = []
+    for ch in word:
+        if ch in arts_font:
+            glyph = {int(y): row for y, row in arts_font[ch].items()}
+        else:
+            glyph = {y: row.replace('0', '.').replace('1', '#')
+                     for y, row in enumerate(EXTRA[ch], 4)}
+        glyphs.append(glyph)
+
+    widths = [max(map(len, glyph.values())) for glyph in glyphs]
+    # Fit the 32-pixel plaque. Trim columns only on words wider than the
+    # plaque, keeping the original glyph pixels whenever they fit.
+    while sum(widths) + len(widths) - 1 > 30:
+        i = max(range(len(widths)), key=widths.__getitem__)
+        widths[i] -= 1
+        assert widths[i] >= 2
     body = [[0] * 32 for _ in range(16)]
-    x = (31 - width) // 2
-    for glyph in glyphs:
-        for y, row in enumerate(glyph, 4):
-            body[y][x:x + len(row)] = list(map(int,row))
-        x += len(glyph[0]) + 1
+    x = (31 - sum(widths) - len(widths) + 1) // 2
+    for glyph, width in zip(glyphs, widths):
+        native_width = max(map(len, glyph.values()))
+        for y, row in glyph.items():
+            row = row.ljust(native_width, '.')
+            for col in range(width):
+                left = col * native_width // width
+                right = (col + 1) * native_width // width
+                body[y][x + col] = int('#' in row[left:right])
+        x += width + 1
     return body
 
 
@@ -59,7 +64,7 @@ def build(source):
         word = REPLACEMENTS.get(tag['english'])
         if word is None:
             continue
-        art = render(draw_body(word), background)
+        art = render(draw_body(word, table['glyphs']), background)
         for side, x in [('left',0),('right',16)]:
             offset = int(tag[side + '_stream'],16)
             raw = sprite_data(art,x)
